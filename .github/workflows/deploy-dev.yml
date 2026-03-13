@@ -1,0 +1,62 @@
+name: Deploy to DEV
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+  workflow_dispatch:
+
+env:
+  TF_VAR_snowflake_org: ${{ secrets.SNOWFLAKE_ORG }}
+  TF_VAR_snowflake_account: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+  TF_VAR_snowflake_user: ${{ secrets.SNOWFLAKE_USER }}
+  TF_VAR_snowflake_role: ${{ secrets.SNOWFLAKE_ROLE }}
+  TF_VAR_snowflake_private_key: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+
+jobs:
+  deploy-dev:
+    name: Deploy to DEV
+    runs-on: ubuntu-latest
+    if: (github.event.pull_request.merged == true) || github.event_name == 'workflow_dispatch'
+    environment: dev
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.5.7
+
+      - name: Terraform Init
+        working-directory: terraform/environments/dev
+        run: terraform init
+
+      - name: Terraform Apply (create infra)
+        working-directory: terraform/environments/dev
+        run: terraform apply -auto-approve
+
+      - name: Write private key to temp file
+        run: |
+          echo "${{ secrets.SNOWFLAKE_PRIVATE_KEY }}" > $RUNNER_TEMP/rsa_key.p8
+          chmod 600 $RUNNER_TEMP/rsa_key.p8
+
+      - name: Deploy notebooks to DEV
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_PRIVATE_KEY_PATH: ${{ runner.temp }}/rsa_key.p8
+          SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_DATABASE: DEV_DB
+          SNOWFLAKE_SCHEMA: NOTEBOOKS
+        run: |
+          python $GITHUB_WORKSPACE/scripts/deploy_notebooks.py DEV_DB NOTEBOOKS SNOWPARK_NOTEBOOK_PROJECT $GITHUB_WORKSPACE/notebooks DEV_NOTEBOOK_STAGE

@@ -1,0 +1,82 @@
+name: Deploy to PROD
+
+on:
+  push:
+    branches:
+      - 'release/**'
+  workflow_dispatch:
+
+env:
+  TF_VAR_snowflake_org: ${{ secrets.SNOWFLAKE_ORG }}
+  TF_VAR_snowflake_account: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+  TF_VAR_snowflake_user: ${{ secrets.SNOWFLAKE_USER }}
+  TF_VAR_snowflake_role: ${{ secrets.SNOWFLAKE_ROLE }}
+  TF_VAR_snowflake_private_key: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+
+jobs:
+  terraform-plan:
+    name: Terraform Plan (PROD)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.5.7
+
+      - name: Terraform Init
+        working-directory: terraform/environments/prod
+        run: terraform init
+
+      - name: Terraform Plan
+        working-directory: terraform/environments/prod
+        run: terraform plan -no-color
+
+  deploy-prod:
+    name: Deploy to PROD
+    runs-on: ubuntu-latest
+    needs: terraform-plan
+    environment: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.5.7
+
+      - name: Terraform Init
+        working-directory: terraform/environments/prod
+        run: terraform init
+
+      - name: Terraform Apply (create infra)
+        working-directory: terraform/environments/prod
+        run: terraform apply -auto-approve
+
+      - name: Write private key to temp file
+        run: |
+          echo "${{ secrets.SNOWFLAKE_PRIVATE_KEY }}" > $RUNNER_TEMP/rsa_key.p8
+          chmod 600 $RUNNER_TEMP/rsa_key.p8
+
+      - name: Deploy notebooks to PROD
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_PRIVATE_KEY_PATH: ${{ runner.temp }}/rsa_key.p8
+          SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_DATABASE: PROD_DB
+          SNOWFLAKE_SCHEMA: NOTEBOOKS
+        run: |
+          python $GITHUB_WORKSPACE/scripts/deploy_notebooks.py PROD_DB NOTEBOOKS SNOWPARK_NOTEBOOK_PROJECT $GITHUB_WORKSPACE/notebooks PROD_NOTEBOOK_STAGE

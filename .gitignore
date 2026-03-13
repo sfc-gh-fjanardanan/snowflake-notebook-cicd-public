@@ -1,0 +1,10 @@
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars.json
+.terraform.lock.hcl
+*.p8
+*.pem
+.env
+.env.*
+terraform.tfvars
